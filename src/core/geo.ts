@@ -40,13 +40,25 @@ export function averageFixes(fixes: Fix[]) {
   };
 }
 
-/** Moyenne puis retrait des mesures aberrantes (> outlierM de la moyenne). */
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+/**
+ * Retire les mesures aberrantes puis moyenne le reste.
+ * Le centre de référence est la MÉDIANE (insensible aux valeurs extrêmes),
+ * pas la moyenne : une seule mesure à 500 m ne doit pas fausser le résultat.
+ */
 export function robustAverage(fixes: Fix[], outlierM = 15) {
-  const first = averageFixes(fixes);
-  const kept = fixes.filter((f) => haversineM(f, first) <= outlierM);
-  if (kept.length >= 3)
-    return { ...averageFixes(kept), usedCount: kept.length };
-  return { ...first, usedCount: fixes.length };
+  const center = {
+    lat: median(fixes.map((f) => f.lat)),
+    lon: median(fixes.map((f) => f.lon)),
+  };
+  const kept = fixes.filter((f) => haversineM(f, center) <= outlierM);
+  if (kept.length >= 3) return { ...averageFixes(kept), usedCount: kept.length };
+  return { ...averageFixes(fixes), usedCount: fixes.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -77,9 +89,7 @@ export function buildPolyline(points: LatLon[]): Polyline {
     const { x, y } = toPlane(origin, p);
     xs.push(x);
     ys.push(y);
-    cum.push(
-      i === 0 ? 0 : cum[i - 1] + Math.hypot(x - xs[i - 1], y - ys[i - 1]),
-    );
+    cum.push(i === 0 ? 0 : cum[i - 1] + Math.hypot(x - xs[i - 1], y - ys[i - 1]));
   });
   return { origin, xs, ys, cum };
 }
@@ -94,10 +104,7 @@ export function projectOnPolyline(poly: Polyline, p: LatLon) {
   if (n === 0) return { distAlongM: 0, offsetM: Infinity };
   const { x: px, y: py } = toPlane(poly.origin, p);
   if (n === 1) {
-    return {
-      distAlongM: 0,
-      offsetM: Math.hypot(px - poly.xs[0], py - poly.ys[0]),
-    };
+    return { distAlongM: 0, offsetM: Math.hypot(px - poly.xs[0], py - poly.ys[0]) };
   }
 
   let best = { distAlongM: 0, offsetM: Infinity };

@@ -32,10 +32,7 @@ export function timestampForFilename(d = new Date()): string {
 
 export type AccuracyLevel = "good" | "ok" | "bad";
 
-export function gradeAccuracy(accuracyM: number): {
-  label: string;
-  level: AccuracyLevel;
-} {
+export function gradeAccuracy(accuracyM: number): { label: string; level: AccuracyLevel } {
   if (accuracyM <= 5) return { label: "Excellente", level: "good" };
   if (accuracyM <= 10) return { label: "Bonne", level: "good" };
   if (accuracyM <= 15) return { label: "Correcte", level: "ok" };
