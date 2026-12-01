@@ -1,18 +1,36 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
-import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+// src/app/_layout.tsx
+import { DATABASE_NAME, initializeDatabase } from "@/db/database";
+import { colors } from "@/theme/tokens";
+import { Stack } from "expo-router";
+import { SQLiteProvider } from "expo-sqlite";
+import { Suspense } from "react";
+import { ActivityIndicator, View } from "react-native";
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
-
-SplashScreen.preventAutoHideAsync();
-
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+function DbLoading() {
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
-    </ThemeProvider>
+    <View
+      style={{
+        flex: 1,
+        justifyContent: "center",
+        backgroundColor: colors.background,
+      }}
+    >
+      <ActivityIndicator color={colors.primary} />
+    </View>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    // Suspense + useSuspense : l'app ne s'affiche qu'une fois la base migrée.
+    <Suspense fallback={<DbLoading />}>
+      <SQLiteProvider
+        databaseName={DATABASE_NAME}
+        onInit={initializeDatabase}
+        useSuspense
+      >
+        <Stack screenOptions={{ headerShown: false }} />
+      </SQLiteProvider>
+    </Suspense>
   );
 }
