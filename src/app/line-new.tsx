@@ -54,8 +54,8 @@ export default function NewLineScreen() {
           placeholderTextColor={colors.textMuted}
         />
         <Text style={styles.hint}>
-          Format « départ - terminus ». Le sens « aller » ira du départ au
-          terminus, le « retour » en sens inverse.
+          Format « départ - terminus ». Le sens « aller » ira du départ au terminus, le « retour »
+          en sens inverse.
         </Text>
       </Card>
 

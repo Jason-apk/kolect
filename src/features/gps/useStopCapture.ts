@@ -1,15 +1,16 @@
 // src/features/gps/useStopCapture.ts
-// Capture d'un arrêt avec précision maximale : on collecte plusieurs mesures
-// GPS fiables, on retire les aberrantes, puis on moyenne (pondérée).
-import { AppError, toAppError } from "@/core/errors";
-import { robustAverage, type Fix } from "@/core/geo";
+// Capture d'un arrêt, en 2 temps :
+//  1) DÈS L'OUVERTURE de l'écran, le GPS démarre et affiche la qualité du signal
+//     en direct (le GPS met 30-60 s à se stabiliser : on lui laisse ce temps).
+//  2) « Capturer » = fenêtre de mesure de 10 s, puis résumé robuste en UNE position.
+import { toAppError } from "@/core/errors";
+import { summarizeFixes, type Fix } from "@/core/geo";
 import * as Location from "expo-location";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const TARGET_FIXES = 8; // mesures fiables visées
-const MIN_FIXES = 3; // minimum pour accepter un résultat
-const MAX_ACCEPTED_ACCURACY_M = 15; // une mesure plus floue est ignorée
-const TIMEOUT_MS = 45_000;
+const MEASURE_MS = 10_000; // durée de la fenêtre de mesure
+const MAX_FIX_ACCURACY_M = 50; // une mesure plus floue que ça est ignorée
+export const WEAK_ACCURACY_M = 25; // au-delà : "précision faible"
 
 export type CapturedPosition = {
   lat: number;
@@ -17,114 +18,127 @@ export type CapturedPosition = {
   accuracyM: number;
   samplesCount: number;
 };
-export type CaptureStatus = "idle" | "capturing" | "done" | "error";
+export type CaptureStatus = "idle" | "measuring" | "done" | "error";
 
 export function useStopCapture() {
+  const [signalAccuracyM, setSignalAccuracyM] = useState<number | null>(null);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0); // incrémenté pour relancer la demande de permission
   const [status, setStatus] = useState<CaptureStatus>("idle");
-  const [collected, setCollected] = useState(0);
-  const [currentAccuracyM, setCurrentAccuracyM] = useState<number | null>(null);
+  const [progress, setProgress] = useState(0); // 0 → 1 pendant la mesure
   const [result, setResult] = useState<CapturedPosition | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const activeRef = useRef(false);
-  const fixesRef = useRef<Fix[]>([]);
-  const subRef = useRef<Location.LocationSubscription | null>(null);
-  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const measuringRef = useRef(false);
+  const windowRef = useRef<Fix[]>([]);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const cleanup = useCallback(() => {
-    activeRef.current = false;
-    subRef.current?.remove();
-    subRef.current = null;
-    if (timeoutRef.current) clearTimeout(timeoutRef.current);
-    timeoutRef.current = null;
-  }, []);
+  // 1) Signal en direct, dès l'ouverture de l'écran
+  useEffect(() => {
+    let cancelled = false;
+    let subscription: Location.LocationSubscription | null = null;
 
-  const finish = useCallback(() => {
-    if (!activeRef.current) return;
-    cleanup();
-    const fixes = fixesRef.current;
-    if (fixes.length < MIN_FIXES) {
+    (async () => {
+      try {
+        const perm = await Location.requestForegroundPermissionsAsync();
+        if (perm.status !== "granted") {
+          if (!cancelled) setPermissionError("Autorise la localisation pour capturer un arrêt.");
+          return;
+        }
+        if (!cancelled) setPermissionError(null);
+        const sub = await Location.watchPositionAsync(
+          {
+            accuracy: Location.Accuracy.BestForNavigation,
+            timeInterval: 1000,
+            distanceInterval: 0,
+          },
+          (loc) => {
+            const accuracy = loc.coords.accuracy ?? null;
+            setSignalAccuracyM(accuracy);
+            if (measuringRef.current && accuracy !== null && accuracy <= MAX_FIX_ACCURACY_M) {
+              windowRef.current.push({
+                lat: loc.coords.latitude,
+                lon: loc.coords.longitude,
+                accuracyM: accuracy,
+              });
+            }
+          },
+        );
+        if (cancelled) sub.remove();
+        else subscription = sub;
+      } catch (e) {
+        if (!cancelled) setPermissionError(toAppError(e).userMessage);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      subscription?.remove();
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, [attempt]);
+
+  // 2) Fin de la fenêtre de mesure
+  const finishMeasure = useCallback(() => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    measuringRef.current = false;
+
+    const summary = summarizeFixes(windowRef.current);
+    if (!summary) {
       setError(
-        `Signal trop faible (${fixes.length} mesure(s) fiable(s) sur ${MIN_FIXES} minimum). Place-toi à découvert et réessaie.`,
+        "Pas assez de mesures fiables. Avance à découvert, patiente quelques secondes, puis réessaie.",
       );
       setStatus("error");
       return;
     }
-    const avg = robustAverage(fixes);
     setResult({
-      lat: avg.lat,
-      lon: avg.lon,
-      accuracyM: avg.accuracyM,
-      samplesCount: avg.usedCount,
+      lat: summary.lat,
+      lon: summary.lon,
+      accuracyM: summary.accuracyM,
+      samplesCount: summary.usedCount,
     });
     setStatus("done");
-  }, [cleanup]);
+  }, []);
 
-  const start = useCallback(async () => {
-    cleanup();
-    fixesRef.current = [];
-    setCollected(0);
-    setCurrentAccuracyM(null);
+  const capture = useCallback(() => {
+    if (measuringRef.current) return;
+    windowRef.current = [];
+    measuringRef.current = true;
+    setStatus("measuring");
+    setProgress(0);
     setResult(null);
     setError(null);
-    try {
-      const perm = await Location.requestForegroundPermissionsAsync();
-      if (perm.status !== "granted") {
-        throw new AppError(
-          "GPS_PERMISSION_DENIED",
-          "Autorise la localisation pour capturer la position de l'arrêt.",
-        );
-      }
-      activeRef.current = true;
-      setStatus("capturing");
-      subRef.current = await Location.watchPositionAsync(
-        {
-          accuracy: Location.Accuracy.BestForNavigation,
-          timeInterval: 1000,
-          distanceInterval: 0,
-        },
-        (loc) => {
-          if (!activeRef.current) return;
-          const accuracy = loc.coords.accuracy ?? Infinity;
-          setCurrentAccuracyM(Number.isFinite(accuracy) ? accuracy : null);
-          if (accuracy > MAX_ACCEPTED_ACCURACY_M) return;
-          fixesRef.current.push({
-            lat: loc.coords.latitude,
-            lon: loc.coords.longitude,
-            accuracyM: accuracy,
-          });
-          setCollected(fixesRef.current.length);
-          if (fixesRef.current.length >= TARGET_FIXES) finish();
-        },
-      );
-      timeoutRef.current = setTimeout(finish, TIMEOUT_MS);
-    } catch (e) {
-      cleanup();
-      setError(toAppError(e).userMessage);
-      setStatus("error");
-    }
-  }, [cleanup, finish]);
+
+    const startedAt = Date.now();
+    timerRef.current = setInterval(() => {
+      const p = Math.min(1, (Date.now() - startedAt) / MEASURE_MS);
+      setProgress(p);
+      if (p >= 1) finishMeasure();
+    }, 200);
+  }, [finishMeasure]);
 
   const reset = useCallback(() => {
-    cleanup();
-    fixesRef.current = [];
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    measuringRef.current = false;
     setStatus("idle");
-    setCollected(0);
-    setCurrentAccuracyM(null);
+    setProgress(0);
     setResult(null);
     setError(null);
-  }, [cleanup]);
+  }, []);
 
-  useEffect(() => cleanup, [cleanup]); // arrête le GPS si on quitte l'écran
+  const retryPermission = useCallback(() => setAttempt((n) => n + 1), []);
 
   return {
+    signalAccuracyM,
+    permissionError,
+    retryPermission,
     status,
-    collected,
-    target: TARGET_FIXES,
-    currentAccuracyM,
+    progress,
     result,
     error,
-    start,
+    capture,
     reset,
   };
 }

@@ -1,29 +1,32 @@
-// src/app/line.tsx — Collecter une ligne : préparation, puis enregistrement du tracé.
+// src/app/line.tsx — Collecter le tracé d'une ligne : on CHOISIT la ligne, puis on enregistre.
 import { Button } from "@/components/Button";
 import { Card } from "@/components/Card";
-import { LinePicker } from "@/components/LinePicker";
+import { DirectionToggle } from "@/components/DirectionToggle";
+import { Dropdown } from "@/components/Dropdown";
 import { Screen } from "@/components/Screen";
-import { formatDuration } from "@/core/format";
+import { directionLabel, formatDuration } from "@/core/format";
 import { askChoice, showError } from "@/core/ui";
-import { DIRECTION_LABEL, type Direction } from "@/db/types";
+import type { Direction, LineRow } from "@/db/types";
 import {
   getOrCreateLineDirectionId,
-  listLineCodes,
-  normalizeLineCode,
+  listLineDirectionSummaries,
+  listLines,
+  type LineDirectionSummary,
 } from "@/features/lines/linesRepository";
 import type { ActiveRecording } from "@/features/recording/recordingRepository";
 import { StopPickerModal } from "@/features/recording/StopPickerModal";
 import { useRecorder, type Recorder } from "@/features/recording/useRecorder";
 import { countOrderedStops, resetOrders, undoLastOrder } from "@/features/stops/stopsRepository";
 import { colors, fontSize, spacing } from "@/theme/tokens";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useSQLiteContext } from "expo-sqlite";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Alert, StyleSheet, Switch, Text, View } from "react-native";
 
 export default function CollectLineScreen() {
   const recorder = useRecorder();
   return (
-    <Screen title="Collecter une ligne">
+    <Screen title="Collecter un tracé">
       {recorder.loading ? (
         <ActivityIndicator color={colors.primary} />
       ) : recorder.active ? (
@@ -36,32 +39,59 @@ export default function CollectLineScreen() {
 }
 
 // ---------------------------------------------------------------------------
-// Avant l'enregistrement : choix de la ligne, du sens, avec/sans arrêts
+// Avant l'enregistrement : choix de la ligne (liste), du sens, avec/sans arrêts
 // ---------------------------------------------------------------------------
 function SetupView({ recorder }: { recorder: Recorder }) {
   const db = useSQLiteContext();
-  const [lineCode, setLineCode] = useState("");
+  const router = useRouter();
+  // Arrive pré-rempli quand on touche une ligne depuis l'accueil.
+  const { lineId: lineIdParam } = useLocalSearchParams<{ lineId?: string }>();
+
+  const [lines, setLines] = useState<LineRow[]>([]);
+  const [summaries, setSummaries] = useState<LineDirectionSummary[]>([]);
+  const [lineId, setLineId] = useState<number | null>(lineIdParam ? Number(lineIdParam) : null);
   const [direction, setDirection] = useState<Direction>("aller");
   const [withStops, setWithStops] = useState(false);
-  const [knownLines, setKnownLines] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
 
+  useFocusEffect(
+    useCallback(() => {
+      Promise.all([listLines(db), listLineDirectionSummaries(db)])
+        .then(([l, s]) => {
+          setLines(l);
+          setSummaries(s);
+        })
+        .catch(showError);
+    }, [db]),
+  );
+
+  const line = lines.find((l) => l.id === lineId) ?? null;
+  const pointsOf = useCallback(
+    (d: Direction) =>
+      summaries.find((s) => s.line_id === lineId && s.direction === d)?.points_count ?? 0,
+    [summaries, lineId],
+  );
+
+  // Sens proposé automatiquement : celui qui n'a pas encore de tracé.
   useEffect(() => {
-    listLineCodes(db).then(setKnownLines).catch(showError);
-  }, [db]);
+    if (lineId === null) return;
+    setDirection(pointsOf("aller") > 0 && pointsOf("retour") === 0 ? "retour" : "aller");
+  }, [lineId, pointsOf]);
+
+  const badge = (d: Direction) => (pointsOf(d) > 0 ? `✓ ${pointsOf(d)} pts` : "pas encore de tracé");
 
   async function handleStart() {
+    if (!line) return;
     try {
       setStarting(true);
-      const code = normalizeLineCode(lineCode);
-      const ldId = await getOrCreateLineDirectionId(db, code, direction);
+      const ldId = await getOrCreateLineDirectionId(db, line.id, direction);
 
       if (withStops) {
         const ordered = await countOrderedStops(db, ldId);
         if (ordered > 0) {
           const choice = await askChoice(
             "Un ordre existe déjà",
-            `${code} · ${DIRECTION_LABEL[direction]} a déjà ${ordered} arrêt(s) ordonné(s).\n\nContinuer effacera cet ordre et le remplacera par celui que tu vas enregistrer.`,
+            `${line.code} (${directionLabel(line.name, direction)}) a déjà ${ordered} arrêt(s) ordonné(s).\n\nContinuer effacera cet ordre et le remplacera par celui que tu vas enregistrer.`,
             [
               { label: "Effacer et démarrer", value: "go", style: "destructive" },
               { label: "Annuler", value: "cancel", style: "cancel" },
@@ -81,41 +111,60 @@ function SetupView({ recorder }: { recorder: Recorder }) {
 
   return (
     <>
-      <Card title="Quelle ligne, quel sens ?">
-        <LinePicker
-          knownLines={knownLines}
-          lineCode={lineCode}
-          direction={direction}
-          onChangeLineCode={setLineCode}
-          onChangeDirection={setDirection}
+      <Card title="Quelle ligne ?">
+        <Dropdown
+          placeholder="Choisir une ligne"
+          options={lines.map((l) => ({ value: l.id, label: `${l.code} · ${l.name ?? ""}` }))}
+          value={lineId}
+          onChange={setLineId}
+          empty={{
+            text: "Aucune ligne enregistrée. Crée d'abord une ligne.",
+            actionLabel: "Créer une ligne",
+            onAction: () => router.push("/line-new"),
+          }}
         />
       </Card>
 
-      <Card title="Mode">
-        <View style={styles.switchRow}>
-          <View style={styles.switchText}>
-            <Text style={styles.strong}>Avec arrêts</Text>
-            <Text style={styles.hint}>
-              Tu touches « Arrêt atteint » à chaque arrêt : l'ordre est enregistré.
-            </Text>
-          </View>
-          <Switch value={withStops} onValueChange={setWithStops} />
-        </View>
-      </Card>
+      {line ? (
+        <>
+          <Card title="Quel sens ?">
+            <DirectionToggle
+              value={direction}
+              onChange={setDirection}
+              labels={{
+                aller: directionLabel(line.name, "aller"),
+                retour: directionLabel(line.name, "retour"),
+              }}
+              badges={{ aller: badge("aller"), retour: badge("retour") }}
+            />
+          </Card>
 
-      <Text style={styles.hint}>
-        Monte au terminus de départ, appuie sur Démarrer, puis verrouille l'écran si tu veux : le
-        tracé continue en arrière-plan.
-      </Text>
-      <View style={{ height: spacing.md }} />
-      <Button
-        big
-        icon="play"
-        label="Démarrer l'enregistrement"
-        onPress={handleStart}
-        disabled={lineCode.trim().length === 0}
-        loading={starting}
-      />
+          <Card title="Mode">
+            <View style={styles.switchRow}>
+              <View style={styles.switchText}>
+                <Text style={styles.strong}>Avec arrêts</Text>
+                <Text style={styles.hint}>
+                  Tu touches « Arrêt atteint » à chaque arrêt : l'ordre est enregistré.
+                </Text>
+              </View>
+              <Switch value={withStops} onValueChange={setWithStops} />
+            </View>
+          </Card>
+
+          <Text style={styles.hint}>
+            Monte au terminus de départ, appuie sur Démarrer, puis verrouille l'écran si tu veux : le
+            tracé continue en arrière-plan.
+          </Text>
+          <View style={{ height: spacing.md }} />
+          <Button
+            big
+            icon="play"
+            label="Démarrer l'enregistrement"
+            onPress={handleStart}
+            loading={starting}
+          />
+        </>
+      ) : null}
     </>
   );
 }
@@ -129,6 +178,7 @@ function RecordingView({ recorder, active }: { recorder: Recorder; active: Activ
   const [busy, setBusy] = useState(false);
   const { stats, orderedStops, elapsedMs, trackingRunning } = recorder;
   const withStops = active.with_stops === 1;
+  const sens = directionLabel(active.line_name, active.direction);
 
   async function handleFinish() {
     const sure = await askChoice("Terminer le tracé ?", "Tu es arrivé au terminus ? Le GPS va s'arrêter.", [
@@ -141,7 +191,7 @@ function RecordingView({ recorder, active }: { recorder: Recorder; active: Activ
       const result = await recorder.finish(async (oldPoints, newPoints) => {
         const choice = await askChoice(
           "Remplacer le tracé existant ?",
-          `${active.line_code} · ${DIRECTION_LABEL[active.direction]} a déjà un tracé de ${oldPoints} points.\nLe nouveau en compte ${newPoints}.`,
+          `${active.line_code} (${sens}) a déjà un tracé de ${oldPoints} points.\nLe nouveau en compte ${newPoints}.`,
           [
             { label: "Remplacer", value: "replace", style: "destructive" },
             { label: "Garder l'ancien", value: "keep", style: "cancel" },
@@ -203,7 +253,7 @@ function RecordingView({ recorder, active }: { recorder: Recorder; active: Activ
 
   return (
     <>
-      <Card title={`${active.line_code} · ${DIRECTION_LABEL[active.direction]}`}>
+      <Card title={`${active.line_code} · ${sens}`}>
         <Text style={styles.timer}>{formatDuration(elapsedMs)}</Text>
         <Text style={styles.hint}>
           {stats?.pointsCount ?? 0} points

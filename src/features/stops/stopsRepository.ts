@@ -7,7 +7,7 @@ import type { Direction, StopRow } from "@/db/types";
 import { getOrCreateLineDirectionId } from "@/features/lines/linesRepository";
 import type { SQLiteDatabase } from "expo-sqlite";
 
-export type ServedLine = { lineCode: string; direction: Direction };
+export type ServedLine = { lineId: number; direction: Direction };
 
 export type NewStopInput = {
   name: string;
@@ -19,6 +19,7 @@ export type NewStopInput = {
 };
 
 export type StopWithDistance = StopRow & { distanceM: number };
+export type StopWithLines = StopRow & { lines: string | null }; // ex : "L12 aller; L21 aller"
 export type LineDirectionStop = StopRow & {
   ordre: number | null;
   passed_at: number | null;
@@ -48,6 +49,22 @@ export async function getStopById(db: SQLiteDatabase, id: number): Promise<StopR
 export async function listStops(db: SQLiteDatabase): Promise<StopRow[]> {
   return guardDb("Impossible de lire les arrêts.", () =>
     db.getAllAsync<StopRow>("SELECT * FROM stops ORDER BY stop_code"),
+  );
+}
+
+/** Tous les arrêts avec la liste texte de leurs lignes (pour l'accueil). */
+export async function listStopsWithLines(db: SQLiteDatabase): Promise<StopWithLines[]> {
+  return guardDb("Impossible de lire les arrêts.", () =>
+    db.getAllAsync<StopWithLines>(
+      `SELECT s.*,
+              (SELECT GROUP_CONCAT(l.code || ' ' || ld.direction, '; ')
+                 FROM line_direction_stops lds
+                 JOIN line_directions ld ON ld.id = lds.line_direction_id
+                 JOIN lines l ON l.id = ld.line_id
+                WHERE lds.stop_id = s.id) AS lines
+         FROM stops s
+        ORDER BY s.created_at DESC`,
+    ),
   );
 }
 
@@ -109,7 +126,7 @@ async function attachServedLines(
 ): Promise<number[]> {
   const ids: number[] = [];
   for (const s of served) {
-    const ldId = await getOrCreateLineDirectionId(db, s.lineCode, s.direction);
+    const ldId = await getOrCreateLineDirectionId(db, s.lineId, s.direction);
     await db.runAsync(
       "INSERT OR IGNORE INTO line_direction_stops (line_direction_id, stop_id) VALUES (?, ?)",
       ldId,

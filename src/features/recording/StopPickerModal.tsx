@@ -131,7 +131,7 @@ export function StopPickerModal({ visible, recording, onClose, onChanged }: Prop
         lon: here.lon,
         accuracyM: position.coords.accuracy ?? 50,
         samplesCount: 1,
-        served: [{ lineCode: recording.line_code, direction: recording.direction }],
+        served: [{ lineId: recording.line_id, direction: recording.direction }],
       });
       await order(stop.id);
     } catch (e) {

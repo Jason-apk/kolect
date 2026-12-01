@@ -1,3 +1,5 @@
+import type { Direction } from "@/db/types";
+
 // src/core/format.ts — petits utilitaires d'affichage et de texte.
 
 /** Nom normalisé pour détecter les doublons : "  Arrêt  L'Union " -> "arret l'union" */
@@ -37,4 +39,23 @@ export function gradeAccuracy(accuracyM: number): { label: string; level: Accura
   if (accuracyM <= 10) return { label: "Bonne", level: "good" };
   if (accuracyM <= 15) return { label: "Correcte", level: "ok" };
   return { label: "Faible", level: "bad" };
+}
+
+// ---------------------------------------------------------------------------
+// Libellés des sens, déduits du nom de la ligne "Départ - Terminus"
+//   "Ségbé - Campus" : aller = "Ségbé → Campus", retour = "Campus → Ségbé"
+// ---------------------------------------------------------------------------
+export function splitLineName(name: string | null): [string, string] | null {
+  if (!name) return null;
+  const parts = name.split(/\s+[-–—]\s+/); // tiret ENTOURÉ d'espaces
+  if (parts.length !== 2) return null;
+  const from = parts[0].trim();
+  const to = parts[1].trim();
+  return from && to ? [from, to] : null;
+}
+
+export function directionLabel(lineName: string | null, direction: Direction): string {
+  const ends = splitLineName(lineName);
+  if (!ends) return direction === "aller" ? "Aller" : "Retour";
+  return direction === "aller" ? `${ends[0]} → ${ends[1]}` : `${ends[1]} → ${ends[0]}`;
 }

@@ -10,7 +10,9 @@ export type ActiveRecording = {
   line_direction_id: number;
   with_stops: number; // 1 = avec arrêts
   started_at: number;
+  line_id: number;
   line_code: string;
+  line_name: string | null;
   direction: Direction;
 };
 
@@ -31,7 +33,8 @@ export async function getActiveRecording(db: SQLiteDatabase): Promise<ActiveReco
   return guardDb("Impossible de lire l'enregistrement en cours.", async () => {
     const row = await db.getFirstAsync<ActiveRecording>(
       `SELECT r.id, r.line_direction_id, r.with_stops, r.started_at,
-              l.code AS line_code, ld.direction AS direction
+              l.id AS line_id, l.code AS line_code, l.name AS line_name,
+              ld.direction AS direction
          FROM recordings r
          JOIN line_directions ld ON ld.id = r.line_direction_id
          JOIN lines l ON l.id = ld.line_id

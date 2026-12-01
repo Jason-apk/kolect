@@ -125,3 +125,23 @@ export function projectOnPolyline(poly: Polyline, p: LatLon) {
   }
   return best;
 }
+
+/**
+ * Résume une fenêtre de mesures GPS en UNE position :
+ *  1) on garde les 60 % de mesures les plus précises (min. 3)
+ *  2) on retire les aberrantes (médiane), puis moyenne pondérée
+ * Renvoie null s'il y a moins de 3 mesures exploitables.
+ */
+export function summarizeFixes(fixes: Fix[]) {
+  if (fixes.length < 3) return null;
+  const keepCount = Math.max(3, Math.ceil(fixes.length * 0.6));
+  const best = [...fixes].sort((a, b) => a.accuracyM - b.accuracyM).slice(0, keepCount);
+  const avg = robustAverage(best, 20);
+  return {
+    lat: avg.lat,
+    lon: avg.lon,
+    accuracyM: avg.accuracyM,
+    usedCount: avg.usedCount,
+    totalCount: fixes.length,
+  };
+}

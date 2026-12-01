@@ -1,5 +1,6 @@
 // src/components/Screen.tsx
 // Cadre commun de tous les écrans : zone sûre, titre, bouton retour, défilement.
+// `floating` : élément posé PAR-DESSUS le contenu (ex : bouton flottant).
 import { colors, fontSize, spacing } from "@/theme/tokens";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
@@ -8,9 +9,14 @@ import type { ReactNode } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
-type Props = { title: string; children: ReactNode; showBack?: boolean };
+type Props = {
+  title: string;
+  children: ReactNode;
+  showBack?: boolean;
+  floating?: ReactNode;
+};
 
-export function Screen({ title, children, showBack = true }: Props) {
+export function Screen({ title, children, showBack = true, floating }: Props) {
   const router = useRouter();
   return (
     <SafeAreaView style={styles.safe}>
@@ -24,11 +30,12 @@ export function Screen({ title, children, showBack = true }: Props) {
         <Text style={styles.title}>{title}</Text>
       </View>
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, floating ? styles.contentWithFab : null]}
         keyboardShouldPersistTaps="handled"
       >
         {children}
       </ScrollView>
+      {floating}
     </SafeAreaView>
   );
 }
@@ -45,4 +52,5 @@ const styles = StyleSheet.create({
   },
   title: { fontSize: fontSize.lg, fontWeight: "800", color: colors.textPrimary },
   content: { padding: spacing.md, paddingBottom: spacing.xxl },
+  contentWithFab: { paddingBottom: 120 }, // laisse la place au bouton flottant
 });

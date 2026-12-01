@@ -5,16 +5,8 @@ import { Chip } from "@/components/Chip";
 import { Screen } from "@/components/Screen";
 import { askChoice, showError } from "@/core/ui";
 import { DIRECTION_LABEL, type StopRow } from "@/db/types";
-import {
-  exportLineDirection,
-  exportStops,
-  type StopsFormat,
-} from "@/features/export/exportService";
-import {
-  copyExport,
-  shareExport,
-  type ExportFile,
-} from "@/features/export/shareFile";
+import { exportLineDirection, exportStops, type StopsFormat } from "@/features/export/exportService";
+import { copyExport, shareExport, type ExportFile } from "@/features/export/shareFile";
 import {
   listLineDirectionSummaries,
   type LineDirectionSummary,
@@ -40,16 +32,10 @@ export default function ExportsScreen() {
   const [busy, setBusy] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const [s, st] = await Promise.all([
-      listLineDirectionSummaries(db),
-      listStops(db),
-    ]);
+    const [s, st] = await Promise.all([listLineDirectionSummaries(db), listStops(db)]);
     setSummaries(s);
     setStops(st);
-    setSelectedLd(
-      (current) =>
-        current ?? s.find((x) => x.points_count > 0)?.line_direction_id ?? null,
-    );
+    setSelectedLd((current) => current ?? s.find((x) => x.points_count > 0)?.line_direction_id ?? null);
   }, [db]);
 
   useFocusEffect(
@@ -60,11 +46,7 @@ export default function ExportsScreen() {
 
   const lineCodes = [...new Set(summaries.map((s) => s.line_code))];
 
-  async function run(
-    label: string,
-    build: () => Promise<ExportFile>,
-    action: "share" | "copy",
-  ) {
+  async function run(label: string, build: () => Promise<ExportFile>, action: "share" | "copy") {
     try {
       setBusy(label);
       const file = await build();
@@ -72,10 +54,7 @@ export default function ExportsScreen() {
         await shareExport(file);
       } else {
         await copyExport(file);
-        Alert.alert(
-          "Copié ✓",
-          `${file.filename}\ncopié dans le presse-papiers.`,
-        );
+        Alert.alert("Copié ✓", `${file.filename}\ncopié dans le presse-papiers.`);
       }
     } catch (e) {
       showError(e);
@@ -84,8 +63,7 @@ export default function ExportsScreen() {
     }
   }
 
-  const buildStops = () =>
-    exportStops(db, scope === ALL ? undefined : scope, format);
+  const buildStops = () => exportStops(db, scope === ALL ? undefined : scope, format);
   const buildLine = () => {
     if (selectedLd === null) throw new Error("no selection");
     return exportLineDirection(db, selectedLd);
@@ -114,29 +92,15 @@ export default function ExportsScreen() {
       <Card title="Arrêts">
         <Text style={styles.label}>Quoi ?</Text>
         <View style={styles.chips}>
-          <Chip
-            label="Tout le réseau"
-            selected={scope === ALL}
-            onPress={() => setScope(ALL)}
-          />
+          <Chip label="Tout le réseau" selected={scope === ALL} onPress={() => setScope(ALL)} />
           {lineCodes.map((code) => (
-            <Chip
-              key={code}
-              label={code}
-              selected={scope === code}
-              onPress={() => setScope(code)}
-            />
+            <Chip key={code} label={code} selected={scope === code} onPress={() => setScope(code)} />
           ))}
         </View>
         <Text style={styles.label}>Format</Text>
         <View style={styles.chips}>
           {FORMATS.map((f) => (
-            <Chip
-              key={f}
-              label={f.toUpperCase()}
-              selected={format === f}
-              onPress={() => setFormat(f)}
-            />
+            <Chip key={f} label={f.toUpperCase()} selected={format === f} onPress={() => setFormat(f)} />
           ))}
         </View>
         <View style={styles.buttons}>
@@ -160,14 +124,11 @@ export default function ExportsScreen() {
 
       <Card title="Ligne + sens (tracé + arrêts, CSV)">
         {summaries.length === 0 ? (
-          <Text style={styles.muted}>
-            Aucune ligne collectée pour l'instant.
-          </Text>
+          <Text style={styles.muted}>Aucune ligne collectée pour l'instant.</Text>
         ) : (
           summaries.map((s) => {
             const selected = s.line_direction_id === selectedLd;
-            const incomplete =
-              s.stops_count > 0 && s.ordered_count < s.stops_count;
+            const incomplete = s.stops_count > 0 && s.ordered_count < s.stops_count;
             return (
               <Pressable
                 key={s.line_direction_id}
@@ -178,16 +139,12 @@ export default function ExportsScreen() {
                   {s.line_code} · {DIRECTION_LABEL[s.direction]}
                 </Text>
                 <Text style={styles.muted}>
-                  {s.points_count > 0
-                    ? `tracé ${s.points_count} pts`
-                    : "pas de tracé"}{" "}
-                  · {s.stops_count} arrêt(s)
+                  {s.points_count > 0 ? `tracé ${s.points_count} pts` : "pas de tracé"} ·{" "}
+                  {s.stops_count} arrêt(s)
                   {s.stops_count > 0 ? ` (${s.ordered_count} ordonnés)` : ""}
                 </Text>
                 {incomplete ? (
-                  <Text style={styles.warn}>
-                    Ordre incomplet : sera déduit du tracé à l'export.
-                  </Text>
+                  <Text style={styles.warn}>Ordre incomplet : sera déduit du tracé à l'export.</Text>
                 ) : null}
               </Pressable>
             );
@@ -225,12 +182,7 @@ export default function ExportsScreen() {
                 </Text>
               </View>
               <Pressable onPress={() => handleDeleteStop(s)} hitSlop={10}>
-                {" "}
-                <Ionicons
-                  name="trash-outline"
-                  size={22}
-                  color={colors.statusRose}
-                />
+                <Ionicons name="trash-outline" size={22} color={colors.statusRose} />
               </Pressable>
             </View>
           ))
@@ -241,11 +193,7 @@ export default function ExportsScreen() {
 }
 
 const styles = StyleSheet.create({
-  label: {
-    fontSize: fontSize.base,
-    color: colors.textSecondary,
-    fontWeight: "600",
-  },
+  label: { fontSize: fontSize.base, color: colors.textSecondary, fontWeight: "600" },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm },
   buttons: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.sm },
   muted: { fontSize: fontSize.base, color: colors.textSecondary },
@@ -259,11 +207,7 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   ldRowSelected: { borderColor: colors.primary },
-  ldTitle: {
-    fontSize: fontSize.md,
-    fontWeight: "700",
-    color: colors.textPrimary,
-  },
+  ldTitle: { fontSize: fontSize.md, fontWeight: "700", color: colors.textPrimary },
   stopRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -272,5 +216,3 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
 });
-
-//
